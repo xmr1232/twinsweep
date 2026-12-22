@@ -13,7 +13,7 @@ import {
   type ScanResult,
 } from "./core";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.0.1";
 const DEFAULT_PORT = 41730;
 
 type JobState = "running" | "done" | "error" | "cancelled";
@@ -70,7 +70,7 @@ async function moveFile(src: string, dest: string): Promise<void> {
   }
 }
 
-function runProcess(cmd: string[], opts: { stdin?: string; timeoutMs?: number } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+function runProcess(cmd: string[], opts: { timeoutMs?: number } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const proc = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -263,8 +263,30 @@ export function createServer(options: ServerOptions = {}) {
     return { valid, errors };
   }
 
+  // The server listens on loopback only. These guards stop other web pages in the
+  // same browser from driving the API (cross-site POSTs, DNS rebinding).
+  let boundPort = 0;
+  const loopbackHosts = () => [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`];
+  const isAllowedHost = (host: string): boolean => loopbackHosts().includes(host);
+  const isAllowedOrigin = (origin: string | null): boolean => {
+    if (!origin) return true; // curl, tests and other non-browser clients omit Origin
+    try {
+      const u = new URL(origin);
+      return u.protocol === "http:" && loopbackHosts().includes(u.host.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+
   const handler = async (req: Request): Promise<Response> => {
     try {
+      const host = (req.headers.get("host") || "").toLowerCase();
+      if (!isAllowedHost(host)) return json({ error: "Forbidden: invalid Host header." }, 403);
+      if (!isAllowedOrigin(req.headers.get("origin"))) return json({ error: "Forbidden: cross-origin request blocked." }, 403);
+      if (req.method === "POST") {
+        const contentType = (req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+        if (contentType !== "application/json") return json({ error: "Send requests as application/json." }, 415);
+      }
       const url = new URL(req.url);
       const p = url.pathname;
 
@@ -357,10 +379,13 @@ export function createServer(options: ServerOptions = {}) {
         const excludeExts = Array.isArray(body.excludeExts) ? body.excludeExts.filter((x: unknown): x is string => typeof x === "string") : undefined;
         const includeHidden = !!body.includeHidden;
 
-        // Keep at most 8 jobs in memory.
+        // Keep at most 8 jobs in memory. Only finished jobs are evicted; a running scan is never dropped.
         if (jobs.size >= 8) {
-          const oldest = [...jobs.values()].sort((a, b) => a.createdAt - b.createdAt).slice(0, jobs.size - 7);
-          for (const j of oldest) jobs.delete(j.id);
+          const finished = [...jobs.values()].filter((j) => j.state !== "running").sort((a, b) => a.createdAt - b.createdAt);
+          while (jobs.size >= 8 && finished.length > 0) {
+            const oldest = finished.shift();
+            if (oldest) jobs.delete(oldest.id);
+          }
         }
 
         const job: Job = {
@@ -416,8 +441,12 @@ export function createServer(options: ServerOptions = {}) {
           const dir = path.join(quarantineDir, batchId);
           await fs.mkdir(dir, { recursive: true });
           const items: QuarantineItem[] = [];
+          const movedPaths: string[] = [];
           let freedBytes = 0;
           let failed = 0;
+          const createdAt = Date.now();
+          const manifestPath = path.join(dir, "manifest.json");
+          let manifestOk = true;
           for (let i = 0; i < valid.length; i++) {
             const entry = valid[i];
             const safeName = entry.path.split(/[\\/]/).pop() || "file";
@@ -425,36 +454,55 @@ export function createServer(options: ServerOptions = {}) {
             try {
               await moveFile(entry.path, path.join(dir, storedName));
               items.push({ original: entry.path, storedName, size: entry.size });
+              movedPaths.push(entry.path);
               freedBytes += entry.size;
+              // Persist the manifest after every move so a moved file can never sit in quarantine untracked.
+              const manifest: QuarantineManifest = { id: batchId, createdAt, items };
+              await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
             } catch (err) {
+              manifestOk = false;
               failed++;
               errors.push(`${safeName}: ${err instanceof Error ? err.message : String(err)}`);
+              break;
             }
           }
           if (items.length === 0) {
             await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
-            return json({ ok: false, mode, moved: 0, failed, freedBytes: 0, errors: errors.slice(0, 5) }, 500);
+            return json({ ok: false, mode, moved: 0, movedPaths: [], failed, freedBytes: 0, errors: errors.slice(0, 5) }, 500);
           }
-          const manifest: QuarantineManifest = { id: batchId, createdAt: Date.now(), items };
-          await fs.writeFile(path.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
-          return json({ ok: true, mode, moved: items.length, failed, freedBytes, batchId, errors: errors.slice(0, 5) });
+          if (!manifestOk) {
+            // Roll back every move so nothing stays in quarantine without a valid manifest.
+            for (const item of [...items].reverse()) {
+              try {
+                await moveFile(path.join(dir, item.storedName), item.original);
+              } catch {}
+            }
+            await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+            return json(
+              { ok: false, mode, moved: 0, movedPaths: [], failed: valid.length, freedBytes: 0, errors: ["Could not write the quarantine manifest. No files were moved.", ...errors].slice(0, 5) },
+              500,
+            );
+          }
+          return json({ ok: true, mode, moved: items.length, movedPaths, failed, freedBytes, batchId, errors: errors.slice(0, 5) });
         }
 
         // trash (Recycle Bin on Windows, permanent delete elsewhere)
         let moved = 0;
         let failed = 0;
         let freedBytes = 0;
+        const movedPaths: string[] = [];
         if (isWin) {
           const res = await recycleWindows(valid.map((v) => v.path));
           moved = res.moved;
           failed = res.failed + errors.length;
           errors.push(...res.errors);
-          // Count freed bytes for files that no longer exist.
+          // Files that no longer exist are the ones that were recycled.
           for (const v of valid) {
             try {
               await fs.access(v.path);
             } catch {
               freedBytes += v.size;
+              movedPaths.push(v.path);
             }
           }
         } else {
@@ -463,13 +511,14 @@ export function createServer(options: ServerOptions = {}) {
               await fs.unlink(v.path);
               moved++;
               freedBytes += v.size;
+              movedPaths.push(v.path);
             } catch (err) {
               failed++;
               errors.push(`${path.basename(v.path)}: ${err instanceof Error ? err.message : String(err)}`);
             }
           }
         }
-        return json({ ok: moved > 0, mode, moved, failed, freedBytes, errors: errors.slice(0, 5) }, moved > 0 ? 200 : 500);
+        return json({ ok: moved > 0, mode, moved, movedPaths, failed, freedBytes, errors: errors.slice(0, 5) }, moved > 0 ? 200 : 500);
       }
 
       if (p === "/api/restore") {
@@ -510,6 +559,7 @@ export function createServer(options: ServerOptions = {}) {
       throw err;
     }
   }
+  boundPort = server.port;
   const url = `http://${hostname}:${server.port}`;
   return { server, url, port: server.port, quarantineDir };
 }
@@ -518,9 +568,13 @@ async function main() {
   const args = process.argv.slice(2);
   const portArg = args.find((a) => a.startsWith("--port="));
   const scanArg = args.find((a) => a.startsWith("--scan="));
+  const quarantineArg = args.find((a) => a.startsWith("--quarantine-dir="));
   const noOpen = args.includes("--no-open");
   const port = portArg ? Number(portArg.split("=")[1]) : DEFAULT_PORT;
-  const { url } = createServer({ port: Number.isFinite(port) ? port : DEFAULT_PORT });
+  const { url, quarantineDir } = createServer({
+    port: Number.isFinite(port) ? port : DEFAULT_PORT,
+    quarantineDir: quarantineArg ? quarantineArg.slice("--quarantine-dir=".length) : undefined,
+  });
 
   const query = new URLSearchParams();
   if (scanArg) {
@@ -530,7 +584,7 @@ async function main() {
   const target = query.toString() ? `${url}/?${query.toString()}` : url;
   console.log(`\n  TwinSweep ${VERSION}`);
   console.log(`  Local:   ${target}`);
-  console.log(`  Quarantine: ${path.join(os.homedir(), ".twinsweep", "quarantine")}`);
+  console.log(`  Quarantine: ${quarantineDir}`);
   console.log(`  Press Ctrl+C to stop.\n`);
 
   if (!noOpen) {

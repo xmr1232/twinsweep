@@ -160,12 +160,17 @@ export async function collectFiles(
   let skipped = 0;
   const stack: string[] = [];
   const seen = new Set<string>();
+  const seenFiles = new Set<string>();
 
   const considerFile = async (full: string) => {
     const name = path.basename(full);
     if (!includeHidden && name.startsWith(".")) return;
     const ext = path.extname(name).toLowerCase();
     if (ext && excludeExts.has(ext)) return;
+    // A file root can also be reached through a folder root; count each path once.
+    const fileKey = process.platform === "win32" ? full.toLowerCase() : full;
+    if (seenFiles.has(fileKey)) return;
+    seenFiles.add(fileKey);
     let st;
     try {
       st = await fs.stat(full);

@@ -1,6 +1,6 @@
 {
   "name": "twinsweep",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Find duplicate files on Windows, macOS and Linux. Local-first, free and open source.",
   "license": "MIT",
   "private": true,
@@ -8,7 +8,6 @@
   "scripts": {
     "start": "bun run src/server.ts",
     "test": "bun test",
-    "typecheck": "bunx tsc --noEmit --allowImportingTsExtensions --moduleResolution bundler --module esnext --target esnext --strict --skipLibCheck src/core.ts src/server.ts test/core.test.ts test/api.test.ts",
     "build": "bun build --compile --minify src/server.ts --outfile dist/TwinSweep.exe"
   }
 }

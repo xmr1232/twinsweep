@@ -2,10 +2,12 @@ import { describe, expect, test, beforeAll, afterAll } from "bun:test";
 import { mkdtemp, mkdir, writeFile, readFile, rm, access } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { connect } from "node:net";
 import { createServer } from "../src/server";
 
 let server: ReturnType<typeof createServer>["server"];
 let base = "";
+let port = 0;
 let root = "";
 let qdir = "";
 let photo = "";
@@ -59,7 +61,18 @@ beforeAll(async () => {
   const s = createServer({ port: 0, quarantineDir: qdir });
   server = s.server;
   base = s.url;
+  port = s.port;
 });
+
+function rawRequest(request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1", () => socket.write(request));
+    let data = "";
+    socket.on("data", (chunk) => (data += chunk.toString()));
+    socket.on("end", () => resolve(data));
+    socket.on("error", reject);
+  });
+}
 
 afterAll(async () => {
   try { server.stop(true); } catch {}
@@ -95,6 +108,40 @@ describe("HTTP API", () => {
     expect(res.status).toBe(400);
   });
 
+  test("blocks cross-origin POSTs, non-JSON POSTs and foreign Host headers", async () => {
+    // A malicious page sending a "simple" text/plain POST with a foreign Origin must not reach the API.
+    const foreignOrigin = await fetch(base + "/api/quarantine/purge", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "https://evil.example" },
+      body: "{}",
+    });
+    expect(foreignOrigin.status).toBe(403);
+
+    const plainText = await fetch(base + "/api/quarantine/purge", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "{}",
+    });
+    expect(plainText.status).toBe(415);
+
+    // DNS-rebinding style request: valid content type, but Host is not loopback.
+    const rebinding = await rawRequest(
+      `POST /api/quarantine/purge HTTP/1.1\r\nHost: evil.example:${port}\r\nContent-Type: application/json\r\nOrigin: http://evil.example:${port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+    );
+    expect(rebinding.startsWith("HTTP/1.1 403")).toBe(true);
+
+    const badHostGet = await rawRequest(`GET /api/home HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n`);
+    expect(badHostGet.startsWith("HTTP/1.1 403")).toBe(true);
+
+    // Same-origin browser requests still work.
+    const sameOrigin = await fetch(base + "/api/validate-dir", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: base },
+      body: JSON.stringify({ path: root }),
+    });
+    expect(sameOrigin.status).toBe(200);
+  });
+
   test("finds duplicate groups and reports wasted space", async () => {
     const job = await scan();
     expect(job.state).toBe("done");
@@ -113,6 +160,7 @@ describe("HTTP API", () => {
     expect(act.data.ok).toBe(true);
     expect(act.data.moved).toBe(1);
     expect(act.data.freedBytes).toBe(150_000);
+    expect(act.data.movedPaths).toEqual([copy1]);
     expect(typeof act.data.batchId).toBe("string");
     expect(await exists(copy1)).toBe(false);
 
@@ -162,6 +210,7 @@ describe("HTTP API", () => {
     const act = await post("/api/action", { paths: [extra], mode: "trash" });
     expect(act.status).toBe(200);
     expect(act.data.moved).toBe(1);
+    expect(act.data.movedPaths).toEqual([extra]);
     expect(await exists(extra)).toBe(false);
   });
 

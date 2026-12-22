@@ -25,7 +25,7 @@ No account. No subscription. No telemetry. No network calls.
 
 ### Option A — Download the Windows app (recommended)
 
-1. Download `TwinSweep-v1.0.0-win-x64.zip` from the [Releases page](../../releases/latest).
+1. Download `TwinSweep-v1.0.1-win-x64.zip` from the [Releases page](../../releases/latest).
 2. Unzip it anywhere and double-click **TwinSweep.exe**.
 3. Your browser opens `http://127.0.0.1:41730` with the TwinSweep interface.
 
@@ -55,6 +55,7 @@ bun run build      # produces dist/TwinSweep.exe
 | `--port=41730` | Port to listen on. Falls back to a free port if it is busy. |
 | `--no-open` | Do not open the browser automatically. |
 | `--scan=C:\Users\you\Downloads` | Pre-load a folder and start the scan immediately when the app opens. |
+| `--quarantine-dir=D:\TS-Quarantine` | Store quarantined files in a different folder (default: `~/.twinsweep/quarantine`). |
 
 Example: `TwinSweep.exe --scan="D:\Media"` starts a scan of `D:\Media` right away.
 
@@ -71,6 +72,7 @@ Example: `TwinSweep.exe --scan="D:\Media"` starts a scan of `D:\Media` right awa
 ## Safety and privacy
 
 - **Runs only on your computer.** The server binds to `127.0.0.1` and makes no outbound network requests. The UI has no analytics, fonts, or scripts from third parties.
+- **Other web pages cannot control it.** The local API rejects requests with a foreign `Host` or `Origin` header and rejects POST requests that are not `application/json`. A website you visit in another tab cannot start scans, purge quarantine, or delete files while TwinSweep is running.
 - **Verified matches only.** A group is built only when files have the same byte size and the same SHA-256 hash. Matching names or dates are not enough.
 - **Undo first.** Quarantine moves files to `~/.twinsweep/quarantine/<batch>/` and writes a manifest. **Restore all** puts each file back at its original path. Restore never overwrites a file that appeared at the original path in the meantime.
 - **Recycle Bin option.** On Windows, Recycle Bin mode uses the standard Shell API. On macOS and Linux this mode deletes permanently (quarantine mode is still undoable).
@@ -86,14 +88,13 @@ Duplicate Cleaner (DigitalVolcano) is a well-known Windows duplicate finder. Its
 | Licence | **MIT (open source)** | Proprietary | Proprietary |
 | Commercial use | **Yes** | No | Yes |
 | Exact duplicate matching | Yes (size → fingerprint → SHA-256) | Yes | Yes |
-| Unlimited scans | **Yes** | Yes | Yes |
 | Similar images / audio / video matching | No | No | Yes |
 | Duplicate folders, zip scanning, similar-name modes | No | No | Yes |
 | Keep oldest / newest / shortest-path selection | **Yes** | No (manual selection) | Yes (Selection Assistant) |
 | In-app undo with restore to original path | **Yes (quarantine)** | No (Recycle Bin only) | No (Recycle Bin only) |
 | Recycle Bin deletion | Yes (Windows) | Yes | Yes |
 | Runs on Windows | Yes (single portable `.exe`) | Yes | Yes |
-| Runs on macOS / Linux | Yes (from source, Bun) | No | No |
+| Runs on macOS / Linux | Source only — release tested on Windows 10/11 | No | No |
 | Account, ads, telemetry | **None** | None | None |
 | Source code public | **Yes** | No | No |
 
@@ -112,7 +113,7 @@ Sources: [duplicatecleaner.com](https://www.duplicatecleaner.com/), [DigitalVolc
 ## Development
 
 ```bash
-bun test          # 20 engine + HTTP API tests (quarantine/restore, trash, filters, cancellation)
+bun test          # 21 engine + HTTP API tests (quarantine/restore, trash, filters, cancellation, request guard)
 bun run build     # compile the single-file executable into dist/
 ```
 
@@ -129,6 +130,8 @@ test/                bun:test suites
 
 ## Known limitations
 
+- The interface runs in your default browser and is served by a small local process started by `TwinSweep.exe`. There is no separate native window; keep the console window open while you use the app and close it (or press Ctrl+C) to stop TwinSweep.
+- Tested on Windows 10/11 only. macOS and Linux run from source with Bun but were not tested for this release; on those systems Recycle Bin mode deletes permanently (quarantine mode is still undoable).
 - Exact duplicates only. There is no similar-image, audio, video, or folder-structure matching.
 - The native **Browse…** folder picker is Windows-only; on macOS and Linux paste or type the path instead.
 - Quarantine restore is one level deep (original path per file). Files are never merged or overwritten on restore.

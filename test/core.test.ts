@@ -121,9 +121,16 @@ describe("findDuplicates", () => {
     ).rejects.toBeInstanceOf(ScanCancelled);
   });
 
-  test("accepts a single file as a root", async () => {
-    const walked = await collectFiles({ roots: [path.join(root, "a", "photo.bin")], minSize: 0 });
-    expect(walked.scannedFiles).toBe(1);
+  test("accepts a single file as a root and never counts it twice", async () => {
+    const file = path.join(root, "a", "photo.bin");
+    const walked = await collectFiles({ roots: [file, root], minSize: 0, excludeDirs: ["node_modules"] });
+    const listed = [...walked.bySize.values()].flat().filter((f) => f.path === file);
+    expect(listed.length).toBe(1);
+    const res = await findDuplicates({ roots: [file, path.join(root, "a")], minSize: 0, excludeDirs: ["node_modules"] });
+    for (const g of res.groups) {
+      const paths = g.files.map((f) => f.path);
+      expect(new Set(paths).size).toBe(paths.length);
+    }
   });
 
   test("missing roots do not throw", async () => {

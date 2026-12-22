@@ -146,7 +146,7 @@ function renderFolders() {
     <li class="folder-item">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
       <span class="folder-path" title="${esc(f)}">${esc(f)}</span>
-      <button class="icon-btn" type="button" data-remove="${i}" data-raw="1" aria-label="Remove folder" title="Remove">×</button>
+      <button class="icon-btn" type="button" data-remove="${i}" aria-label="Remove folder" title="Remove">×</button>
     </li>`).join("");
 }
 
@@ -572,8 +572,11 @@ async function runAction(mode) {
   updateActionBar();
   try {
     const res = await api("/api/action", { method: "POST", body: JSON.stringify({ paths, mode }) });
-    removeFromResults(paths);
+    // Only forget the files the server reports as moved; anything that failed stays visible in the list.
+    const moved = Array.isArray(res.movedPaths) ? res.movedPaths : paths;
+    removeFromResults(moved);
     if (mode === "quarantine") {
+      state.bannerDismissed = false;
       toast(`Moved ${plural(res.moved, "file")} to quarantine. ${formatBytes(res.freedBytes)} freed.`, "good", {
         actionLabel: "Undo",
         onAction: () => restoreBatch(res.batchId),
