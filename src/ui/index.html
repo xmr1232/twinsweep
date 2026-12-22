@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TwinSweep — Find duplicate files. Reclaim disk space.</title>
+  <meta name="description" content="TwinSweep finds byte-for-byte duplicate files on your PC. Free, open source, 100% local.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1220'/%3E%3Crect x='6' y='6' width='13' height='13' rx='3.5' fill='%2334d399'/%3E%3Crect x='13' y='13' width='13' height='13' rx='3.5' fill='%2322d3ee'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="32" height="32">
+          <defs>
+            <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#10b981"/>
+            </linearGradient>
+            <linearGradient id="lg2" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#0ea5e9"/>
+            </linearGradient>
+          </defs>
+          <rect x="5" y="5" width="14" height="14" rx="4" fill="url(#lg1)"/>
+          <rect x="13" y="13" width="14" height="14" rx="4" fill="url(#lg2)" fill-opacity="0.92"/>
+          <path d="M9.5 12h5M17.5 20h5" stroke="#06121f" stroke-width="2" stroke-linecap="round" opacity=".55"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>TwinSweep</h1>
+        <p>Find duplicate files. Reclaim disk space.</p>
+      </div>
+    </div>
+    <div class="top-meta">
+      <span class="pill pill-local"><span class="dot"></span>100% local · no telemetry</span>
+      <span class="pill" id="version-pill">v1.0.0</span>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>Folders to scan</h2>
+        <div id="shortcuts" class="shortcuts"></div>
+        <ul id="folder-list" class="folder-list"></ul>
+        <div class="folder-add">
+          <input id="folder-input" class="input" type="text" placeholder="C:\Users\you\Downloads" spellcheck="false" autocomplete="off" aria-label="Folder path">
+          <button id="folder-browse" class="btn btn-ghost" type="button" title="Choose a folder in a native dialog">Browse…</button>
+        </div>
+        <button id="folder-add-btn" class="btn btn-soft btn-block" type="button">+ Add folder</button>
+      </section>
+
+      <section class="panel">
+        <h2>Scan options</h2>
+        <label class="field">
+          <span>Minimum file size</span>
+          <select id="min-size" class="input">
+            <option value="1">Any size (1 byte)</option>
+            <option value="1024" selected>1 KB</option>
+            <option value="16384">16 KB</option>
+            <option value="102400">100 KB</option>
+            <option value="1048576">1 MB</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Skip folders</span>
+          <input id="exclude-dirs" class="input" type="text" spellcheck="false" autocomplete="off" value="node_modules, .git, $RECYCLE.BIN, System Volume Information, .twinsweep">
+        </label>
+        <label class="field">
+          <span>Skip extensions</span>
+          <input id="exclude-exts" class="input" type="text" spellcheck="false" autocomplete="off" placeholder=".tmp, .log">
+        </label>
+        <label class="check">
+          <input id="include-hidden" type="checkbox">
+          <span>Include hidden files and folders (dot-prefixed)</span>
+        </label>
+      </section>
+
+      <div class="scan-area">
+        <button id="scan-btn" class="btn btn-primary btn-block btn-lg" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          Scan for duplicates
+        </button>
+        <div id="progress" class="progress hidden" aria-live="polite">
+          <div class="progress-head"><span id="progress-phase">Listing files…</span><span id="progress-pct"></span></div>
+          <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+          <div class="progress-foot"><span id="progress-detail"></span><button id="cancel-scan" class="btn btn-mini" type="button">Cancel</button></div>
+        </div>
+        <p class="hint">Files are compared by size, then verified with SHA-256. Nothing is uploaded.</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section id="stats" class="stats hidden" aria-label="Scan summary">
+        <div class="stat-card">
+          <span class="stat-label">Files scanned</span>
+          <strong class="stat-value" id="stat-files">0</strong>
+          <span class="stat-sub" id="stat-bytes">0 B</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Duplicate groups</span>
+          <strong class="stat-value" id="stat-groups">0</strong>
+          <span class="stat-sub">exact SHA-256 matches</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Extra copies</span>
+          <strong class="stat-value" id="stat-copies">0</strong>
+          <span class="stat-sub">beyond the first copy</span>
+        </div>
+        <div class="stat-card stat-accent">
+          <span class="stat-label">Space reclaimable</span>
+          <strong class="stat-value" id="stat-wasted">0 B</strong>
+          <span class="stat-sub" id="stat-time">—</span>
+        </div>
+      </section>
+
+      <div id="toolbar" class="toolbar hidden">
+        <div class="search">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="search" type="search" placeholder="Filter by file name or folder…" autocomplete="off" aria-label="Filter results">
+        </div>
+        <div class="toolbar-actions">
+          <button id="select-safe" class="btn btn-ghost" type="button" title="Keep the oldest copy in each group and mark the rest for removal">Smart select</button>
+          <button id="clear-selection" class="btn btn-ghost" type="button">Clear selection</button>
+        </div>
+      </div>
+
+      <div id="quarantine-banner" class="banner hidden" role="status"></div>
+
+      <section id="groups" class="groups" aria-live="polite"></section>
+
+      <section id="empty" class="empty">
+        <div class="empty-art" aria-hidden="true">
+          <svg viewBox="0 0 120 96" width="180" height="144" fill="none">
+            <rect x="14" y="18" width="44" height="44" rx="12" fill="rgba(52,211,153,.16)" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="46" y="34" width="44" height="44" rx="12" fill="rgba(34,211,238,.14)" stroke="#22d3ee" stroke-width="1.5"/>
+            <path d="M30 36h12M30 44h8" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M62 52h12M62 60h8" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M92 16l6 6-6 6M106 28l-6-6" stroke="#8b9bb4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/>
+          </svg>
+        </div>
+        <h2>Reclaim space. Keep your files private.</h2>
+        <p class="empty-lead">TwinSweep finds byte-for-byte identical files on your PC. It hashes every candidate locally — nothing leaves this computer.</p>
+        <ol class="steps">
+          <li><span class="step-n">1</span><div><strong>Add folders</strong><p>Pick Downloads, Pictures, or a whole drive.</p></div></li>
+          <li><span class="step-n">2</span><div><strong>Scan</strong><p>Files are grouped by size, then verified with SHA-256.</p></div></li>
+          <li><span class="step-n">3</span><div><strong>Review and clean</strong><p>Keep one copy in each group. Move the rest to quarantine (undoable) or the Recycle Bin.</p></div></li>
+        </ol>
+        <div class="empty-foot">No account · No network calls · No background service</div>
+      </section>
+    </main>
+  </div>
+
+  <div id="action-bar" class="action-bar hidden" role="region" aria-label="Selection actions">
+    <div class="action-info">
+      <strong id="sel-count">0 files selected</strong>
+      <span id="sel-size">0 B reclaimable</span>
+    </div>
+    <div class="action-buttons">
+      <button id="clear-sel-2" class="btn btn-ghost" type="button">Cancel</button>
+      <button id="trash-btn" class="btn btn-danger-ghost" type="button">Recycle Bin</button>
+      <button id="quarantine-btn" class="btn btn-primary" type="button">Move to quarantine</button>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <div id="modal" class="modal-overlay hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h3 id="modal-title"></h3>
+      <p id="modal-body"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="modal-confirm" class="btn btn-primary" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
